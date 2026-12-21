@@ -8,10 +8,10 @@ from bernstein import bernstein
 def ext_bernstein(
     n: int,
     i: int,
-    t: np.ndarray[tuple[int], np.float64],
+    t: np.ndarray[tuple[int, int], np.float64],
     lambda1: float,
     lambda2: float,
-) -> np.ndarray[tuple[int], np.float64]:
+) -> np.ndarray[tuple[int, int], np.float64]:
     assert 0 <= lambda1 <= 1
     assert 0 <= lambda2 <= 1
     if n == 1:
