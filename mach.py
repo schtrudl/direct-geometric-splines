@@ -16,6 +16,7 @@ class EdgePointSelector(PolygonSelector):
 
     def __init__(self, ax):
         self.edge_points = []
+        self.vertex_labels = []
         self._vertex_count = 0
         self.curve = None
         self._active_edge_point_index = None
@@ -332,6 +333,7 @@ class EdgePointSelector(PolygonSelector):
     def _update_curve_data(self):
         """Store vertices and edge ratios; the final edge wraps when closed."""
         vertices = [tuple(map(float, point)) for point in self.verts]
+        self._update_vertex_labels(vertices)
         closed = self._selection_completed and not self._open_path
         edge_count = len(vertices) if closed else max(0, len(vertices) - 1)
         edge_ratios = [[] for _ in range(edge_count)]
@@ -345,6 +347,28 @@ class EdgePointSelector(PolygonSelector):
             "edge_ratios": [sorted(ratios) for ratios in edge_ratios],
             "closed": closed,
         }
+
+    def _update_vertex_labels(self, vertices):
+        while len(self.vertex_labels) > len(vertices):
+            self.vertex_labels.pop().remove()
+
+        for index, point in enumerate(vertices):
+            if index == len(self.vertex_labels):
+                self.vertex_labels.append(
+                    self.ax.annotate(
+                        f"P{index}",
+                        point,
+                        xytext=(4, 4),
+                        textcoords="offset points",
+                        fontsize=9,
+                        color="black",
+                        zorder=11,
+                    )
+                )
+            else:
+                label = self.vertex_labels[index]
+                label.xy = point
+                label.set_text(f"P{index}")
 
     def _draw_curve(self):
         if self.curve is not None:
