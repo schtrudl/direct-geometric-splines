@@ -3,11 +3,17 @@
 # Interactive
 # Authored by GPT-6 Luna except for the draw_curve part
 
+import argparse
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.widgets import PolygonSelector
 
 from curve import design2math, plot_curve
+from data import read_vertex_file, write_vertex_file
 from param import param
 
 
@@ -348,6 +354,106 @@ class EdgePointSelector(PolygonSelector):
             "closed": closed,
         }
 
+    def _choose_vertex_file(self, save: bool) -> str:
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            if save:
+                return filedialog.asksaveasfilename(
+                    parent=root,
+                    defaultextension=".txt",
+                    filetypes=[("Vertex files", "*.txt"), ("All files", "*.*")],
+                )
+            return filedialog.askopenfilename(
+                parent=root,
+                filetypes=[("Vertex files", "*.txt"), ("All files", "*.*")],
+            )
+        finally:
+            root.destroy()
+
+    def save_vertices(self):
+        path = self._choose_vertex_file(save=True)
+        if not path:
+            return
+        try:
+            write_vertex_file(
+                path,
+                self.curve_data["vertices"],
+                self.curve_data["edge_ratios"],
+                self.curve_data["closed"],
+            )
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Could not save vertex file", str(error))
+
+    def load_vertices(self, path: str | Path | None = None):
+        if path is None:
+            path = self._choose_vertex_file(save=False)
+        if not path:
+            return
+        try:
+            vertices, edge_ratios, closed = read_vertex_file(path)
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            messagebox.showerror("Could not load vertex file", str(error))
+            return
+
+        self.set_vertices(vertices, edge_ratios, closed)
+
+    def set_vertices(self, vertices, edge_ratios, closed):
+        for marker, _, _ in self.edge_points:
+            marker.remove()
+        self.edge_points.clear()
+
+        self._selection_completed = bool(vertices)
+        self._open_path = bool(vertices) and not closed
+        if vertices:
+            end_point = vertices[0] if closed else vertices[-1]
+            self._xys = vertices + [end_point]
+        else:
+            self._xys = [(0.0, 0.0)]
+        self._vertex_count = len(vertices)
+        self._active_handle_idx = -1
+        self._active_edge_point_index = None
+        self._active_edge_point_delete_index = None
+        self._active_vertex_delete_index = None
+        self._state.clear()
+
+        for edge_index, ratios in enumerate(edge_ratios):
+            start = np.asarray(vertices[edge_index])
+            end_index = (
+                (edge_index + 1) % len(vertices) if closed else edge_index + 1
+            )
+            end = np.asarray(vertices[end_index])
+            for ratio in ratios:
+                point = start + ratio * (end - start)
+                (marker,) = self.ax.plot(
+                    *point,
+                    marker="o",
+                    color="red",
+                    linestyle="None",
+                    markersize=7,
+                    zorder=10,
+                    scalex=False,
+                    scaley=False,
+                )
+                self.edge_points.append((marker, edge_index, ratio))
+
+        self._draw_polygon()
+        self._update_curve_data()
+        self._draw_curve()
+        if vertices:
+            self._fit_vertices(vertices)
+        self.ax.figure.canvas.draw_idle()
+
+    def _fit_vertices(self, vertices):
+        points = np.asarray(vertices)
+        minimum = points.min(axis=0)
+        maximum = points.max(axis=0)
+        center = (minimum + maximum) / 2
+        half_range = max((maximum - minimum).max() / 2, 0.5)
+        half_range *= 1.05
+        self.ax.set_xlim(center[0] - half_range, center[0] + half_range)
+        self.ax.set_ylim(center[1] - half_range, center[1] + half_range)
+
     def _update_vertex_labels(self, vertices):
         while len(self.vertex_labels) > len(vertices):
             self.vertex_labels.pop().remove()
@@ -400,18 +506,65 @@ class EdgePointSelector(PolygonSelector):
         self._draw_curve()
 
 
-fig, ax = plt.subplots()
-ax.set_xlim(0, 10)
-ax.set_ylim(0, 10)
+def main():
+    parser = argparse.ArgumentParser(description="Edit geometric spline control points.")
+    parser.add_argument(
+        "vertex_file",
+        nargs="?",
+        type=Path,
+        help="vertex file to load when the editor starts",
+    )
+    args = parser.parse_args()
 
-selector = EdgePointSelector(ax)
+    initial_data = None
+    if args.vertex_file is not None:
+        try:
+            initial_data = read_vertex_file(args.vertex_file)
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            parser.error(f"Could not load {args.vertex_file}: {error}")
 
-print("Click on the figure to create a polygon.")
-print("Press space to finish it as open path.")
-print("Press the 'esc' key to start a new polygon.")
-# print("Try holding the 'shift' key to move all of the vertices.")
-# print("Try holding the 'ctrl' key to move a single vertex.")
-print("Right-click near an edge to add a red point, or drag an existing point.")
-print("Middle-click deletes a red point or a vertex.")
+    fig, ax = plt.subplots()
+    fig.subplots_adjust(top=0.9)
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 10)
+    ax.set_aspect("equal", adjustable="box")
+    selector = EdgePointSelector(ax)
+    if initial_data is not None:
+        selector.set_vertices(*initial_data)
 
-plt.show()
+    toolbar = getattr(fig.canvas.manager, "toolbar", None)
+    if toolbar is not None and hasattr(toolbar, "append"):
+        from gi.repository import Gtk
+
+        load_button = Gtk.Button(label="Load")
+        save_button = Gtk.Button(label="Save")
+        load_button.connect("clicked", lambda _button: selector.load_vertices())
+        save_button.connect("clicked", lambda _button: selector.save_vertices())
+        toolbar.append(load_button)
+        toolbar.append(save_button)
+    else:
+        from matplotlib.widgets import Button
+
+        fig.subplots_adjust(top=0.9)
+        load_button_ax = fig.add_axes([0.78, 0.92, 0.09, 0.05])
+        save_button_ax = fig.add_axes([0.88, 0.92, 0.09, 0.05])
+        load_button = Button(load_button_ax, "Load")
+        save_button = Button(save_button_ax, "Save")
+        load_button.on_clicked(lambda _event: selector.load_vertices())
+        save_button.on_clicked(lambda _event: selector.save_vertices())
+
+    print("Click on the figure to create a polygon.")
+    print("Press space to finish it as open path.")
+    print("Press the 'esc' key to start a new polygon.")
+    # print("Try holding the 'shift' key to move all of the vertices.")
+    # print("Try holding the 'ctrl' key to move a single vertex.")
+    print("Use the Load and Save buttons to open or save vertex files.")
+    print("Repeat the first point at the end of a file to mark a closed path.")
+    print("Right-click near an edge to add a red point, or drag an existing point.")
+    print("Middle-click deletes a red point or a vertex.")
+
+    plt.show()
+
+
+if __name__ == "__main__":
+    main()
