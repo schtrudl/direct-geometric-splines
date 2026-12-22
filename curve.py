@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import numpy as np
+import matplotlib.pyplot as plt
 
 from ext_bernstein import ext_bernstein
 
@@ -18,15 +19,19 @@ def segment_curve(
     )
 
 
-def which_segment(
-    u_list: list[float], us: np.ndarray[tuple[int], np.float64]
-) -> np.ndarray[tuple[int], np.int64]:
-    m = len(u_list) - 1
-    segments = np.full(us.shape[0], np.nan, dtype=np.int64)
-    for j in range(1, m + 1):
-        mask = (u_list[j - 1] <= us) & (us <= u_list[j])
-        segments[mask] = j
-    return segments
+def plot_segment(
+    ax: plt.Axes,
+    P: np.ndarray[tuple[int, int], np.float64],
+    lambda1: float,
+    lambda2: float,
+    u1: float,
+    u2: float,
+    density: int = 100,
+    **kwargs,
+) -> list[plt.Line2D]:
+    t = np.linspace(0.0, 1.0, max(2, int((u2 - u1) * density) + 1))
+    pts = segment_curve(P, lambda1, lambda2, t)
+    return ax.plot(pts[:, 0], pts[:, 1], **kwargs)
 
 
 def curve(
@@ -56,9 +61,44 @@ def curve(
     return result
 
 
-def fur_plot(
+def plot_curve(
+    ax: plt.Axes,
+    P: np.ndarray[tuple[int, int], np.float64],
+    n: list[int],
+    u: list[float],
+    lambdas: list[float],
+    density: int = 100,
+    **kwargs,
+) -> list[list[plt.Line2D]]:
+    lines: list[list[plt.Line2D]] = []
+    m = len(n)
+    for j in range(1, m + 1):
+        s = sum(n[: j - 1]) - (j - 1)
+        e = s + n[j - 1]
+        p = P[s : e + 1, :]
+        lambda1 = lambdas[j - 1]
+        lambda2 = lambdas[j]
+        lines.append(
+            plot_segment(
+                ax,
+                p,
+                lambda1,
+                lambda2,
+                u[j - 1],
+                u[j],
+                density=density,
+                **kwargs,
+            )
+        )
+    return lines
+
+
+def design2math(
     control_points: list[list[float]], edge_ratios: list[list[float]], closed: bool
 ) -> tuple[np.ndarray[tuple[int, int], np.float64], list[int], list[float]]:
+    """
+    Convert design control points and edge ratios into mathematical representation suitable for curve computation.
+    """
     n_lambdas = sum(len(ratios) for ratios in edge_ratios)
     N = len(control_points)
     if n_lambdas == 0 or (not closed and n_lambdas < 2) or N < 2:
@@ -93,25 +133,30 @@ def fur_plot(
 if __name__ == "__main__":
     import unittest
 
-    class TestFurPlot(unittest.TestCase):
+    class DesignToMathTests(unittest.TestCase):
         def test_empty(self):
-            self.assertIsNone(fur_plot([[0, 0], [1, 0]], [], False))
-            self.assertIsNone(fur_plot([[0, 0], [1, 0]], [], True))
-            self.assertIsNone(fur_plot([[0, 0], [1, 0]], [[0.5]], False))
+            self.assertIsNone(design2math([[0, 0], [1, 0]], [], False))
+            self.assertIsNone(design2math([[0, 0], [1, 0]], [], True))
+            self.assertIsNone(design2math([[0, 0], [1, 0]], [[0.5]], False))
 
         def test_num_arguments(self):
             self.assertRaisesRegex(
-                AssertionError, ".*", fur_plot, [[0, 0], [1, 0]], [[0.5], [0.7]], False
+                AssertionError,
+                ".*",
+                design2math,
+                [[0, 0], [1, 0]],
+                [[0.5], [0.7]],
+                False,
             )
             self.assertRaisesRegex(
-                AssertionError, ".*", fur_plot, [[0, 0], [1, 0]], [[0.5]], True
+                AssertionError, ".*", design2math, [[0, 0], [1, 0]], [[0.5]], True
             )
 
         def test_line(self):
             control_points = [[0.0, 0.0], [1.0, 0.0]]
             edge_ratios = [[0.0, 0.5, 1.0]]
             closed = False
-            P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
+            P, n, lambdas = design2math(control_points, edge_ratios, closed)
             self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0]])
             self.assertEqual(n, [1, 1])
             self.assertEqual(lambdas, edge_ratios[0])
@@ -120,19 +165,19 @@ if __name__ == "__main__":
             control_points = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
             edge_ratios = [[0.0], [1.0]]
             closed = False
-            P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
+            P, n, lambdas = design2math(control_points, edge_ratios, closed)
             self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
             self.assertEqual(n, [2])
             self.assertEqual(lambdas, [0.0, 1.0])
 
             edge_ratios = [[0.5], [0.5]]
-            P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
+            P, n, lambdas = design2math(control_points, edge_ratios, closed)
             self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
             self.assertEqual(n, [2])
             self.assertEqual(lambdas, [0.5, 0.5])
 
             edge_ratios = [[0.0, 0.5], [0.5, 1.0]]
-            P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
+            P, n, lambdas = design2math(control_points, edge_ratios, closed)
             self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
             self.assertEqual(n, [1, 2, 1])
             self.assertEqual(lambdas, [0.0, 0.5, 0.5, 1.0])
@@ -141,7 +186,7 @@ if __name__ == "__main__":
             control_points = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
             edge_ratios = [[0.5], [], []]
             closed = True
-            P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
+            P, n, lambdas = design2math(control_points, edge_ratios, closed)
             self.assertEqual(
                 P.tolist(),
                 [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
@@ -150,7 +195,7 @@ if __name__ == "__main__":
             self.assertEqual(lambdas, [0.5, 0.5])
 
             edge_ratios = [[0.5], [0.5], []]
-            P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
+            P, n, lambdas = design2math(control_points, edge_ratios, closed)
             self.assertEqual(
                 P.tolist(),
                 [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
@@ -159,7 +204,7 @@ if __name__ == "__main__":
             self.assertEqual(lambdas, [0.5, 0.5, 0.5])
 
             edge_ratios = [[0.5], [0.5], [0.5]]
-            P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
+            P, n, lambdas = design2math(control_points, edge_ratios, closed)
             self.assertEqual(
                 P.tolist(),
                 [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],

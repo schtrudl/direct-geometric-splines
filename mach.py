@@ -7,7 +7,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import PolygonSelector
 
-from curve import fur_plot, curve
+from curve import design2math, plot_curve
 from param import param
 
 
@@ -115,6 +115,7 @@ class EdgePointSelector(PolygonSelector):
     def _onmove(self, event):
         if self._active_edge_point_index is not None:
             self._move_edge_point(event)
+            self._draw_curve()
             return
 
         moving_vertices = self._active_handle_idx >= 0 or "move_all" in self._state
@@ -124,6 +125,7 @@ class EdgePointSelector(PolygonSelector):
             self._draw_polygon()
         if self._selection_completed and moving_vertices:
             self._update_edge_points(self.verts)
+            self._draw_curve()
 
     def _on_key_press(self, event):
         if event.key in (" ", "space"):
@@ -346,10 +348,12 @@ class EdgePointSelector(PolygonSelector):
 
     def _draw_curve(self):
         if self.curve is not None:
-            for line in self.curve:
-                line.remove()
+            for segment_lines in self.curve:
+                for line in segment_lines:
+                    line.remove()
             self.curve = None
-        data = fur_plot(
+        self.ax.set_prop_cycle(None)
+        data = design2math(
             self.curve_data["vertices"],
             self.curve_data["edge_ratios"],
             self.curve_data["closed"],
@@ -358,11 +362,7 @@ class EdgePointSelector(PolygonSelector):
             return
         P, n, lambdas = data
         u = param(P, n, lambdas=lambdas)
-        us = np.linspace(u[0], u[-1], int(u[-1] - u[0]) * 100 + 1)
-        pts = curve(P, n, u, lambdas, us)
-        self.curve = self.ax.plot(
-            pts[:, 0], pts[:, 1], "b-", scalex=False, scaley=False
-        )
+        self.curve = plot_curve(self.ax, P, n, u, lambdas, scalex=False, scaley=False)
 
     def _on_key_release(self, event):
         if event.key == self._state_modifier_keys.get("clear"):
@@ -383,15 +383,11 @@ ax.set_ylim(0, 10)
 selector = EdgePointSelector(ax)
 
 print("Click on the figure to create a polygon.")
+print("Press space to finish it as open path.")
 print("Press the 'esc' key to start a new polygon.")
-print("Press space to finish an open path; it remains editable.")
-print("Try holding the 'shift' key to move all of the vertices.")
-print("Try holding the 'ctrl' key to move a single vertex.")
+# print("Try holding the 'shift' key to move all of the vertices.")
+# print("Try holding the 'ctrl' key to move a single vertex.")
 print("Right-click near an edge to add a red point, or drag an existing point.")
-print("Right-clicking does not delete vertices.")
-print("Middle-click a red point to delete it, or a vertex if no point is nearby.")
-print(
-    "Red points cannot overlap vertices or each other, except at open-path endpoints."
-)
+print("Middle-click deletes a red point or a vertex.")
 
 plt.show()
