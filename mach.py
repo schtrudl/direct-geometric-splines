@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
 
+# Interactive
+# Authored by GPT-6 Luna except for the draw_curve part
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import PolygonSelector
 
+from curve import fur_plot, curve
+from param import param
+
 
 class EdgePointSelector(PolygonSelector):
+    _point_tolerance_px = 1.0
+
     def __init__(self, ax):
         self.edge_points = []
         self._vertex_count = 0
+        self.curve = None
         self._active_edge_point_index = None
         self._active_edge_point_delete_index = None
         self._active_vertex_delete_index = None
         self._open_path = False
         super().__init__(ax, self._update_edge_points)
+        self.curve_data = {"vertices": [], "edge_ratios": [], "closed": False}
+        self._update_curve_data()
 
     def _press(self, event):
         if event.button == 3 and self._selection_completed:
@@ -26,9 +37,12 @@ class EdgePointSelector(PolygonSelector):
             self._active_edge_point_index = None
             self._active_edge_point_delete_index = self._nearest_edge_point_index(event)
             self._active_vertex_delete_index = None
-            if (self._active_edge_point_delete_index is None
-                    and event.inaxes is self.ax
-                    and event.x is not None and event.y is not None):
+            if (
+                self._active_edge_point_delete_index is None
+                and event.inaxes is self.ax
+                and event.x is not None
+                and event.y is not None
+            ):
                 vertex_index, distance = self._polygon_handles.closest(event.x, event.y)
                 if distance < self.grab_range:
                     self._active_vertex_delete_index = vertex_index
@@ -41,43 +55,69 @@ class EdgePointSelector(PolygonSelector):
 
     def _release(self, event):
         if event.button == 3 and self._selection_completed:
+            changed = False
             if self._active_edge_point_index is not None:
                 self._move_edge_point(event)
-            elif event.inaxes is self.ax and event.x is not None and event.y is not None:
+                changed = True
+            elif (
+                event.inaxes is self.ax and event.x is not None and event.y is not None
+            ):
                 nearest = self._nearest_edge((event.x, event.y), np.asarray(self.verts))
                 if nearest is not None:
                     edge_index, fraction, point, distance_squared = nearest
-                    if distance_squared <= self.grab_range**2:
-                        marker, = self.ax.plot(
-                            *point, marker="o", color="red", linestyle="None",
-                            markersize=7, zorder=10, scalex=False, scaley=False)
+                    if (
+                        distance_squared <= self.grab_range** 2
+                        and self._is_valid_red_point(point)
+                    ):
+                        (marker,) = self.ax.plot(
+                            *point,
+                            marker="o",
+                            color="red",
+                            linestyle="None",
+                            markersize=7,
+                            zorder=10,
+                            scalex=False,
+                            scaley=False,
+                        )
                         self.edge_points.append((marker, edge_index, fraction))
                         self._vertex_count = len(self.verts)
                         self.ax.figure.canvas.draw_idle()
+                        changed = True
             self._active_edge_point_index = None
+            if changed:
+                self._update_curve_data()
+                self._draw_curve()
             return
 
         if event.button == 2 and self._selection_completed:
+            changed = False
             if self._active_edge_point_delete_index is not None:
                 marker, _, _ = self.edge_points.pop(
-                    self._active_edge_point_delete_index)
+                    self._active_edge_point_delete_index
+                )
                 marker.remove()
                 self.ax.figure.canvas.draw_idle()
+                changed = True
             elif self._active_vertex_delete_index is not None:
                 self._delete_vertex(self._active_vertex_delete_index)
+                changed = True
             self._active_edge_point_delete_index = None
             self._active_vertex_delete_index = None
+            if changed:
+                self._update_curve_data()
+                self._draw_curve()
             return
 
         super()._release(event)
+        self._update_curve_data()
+        self._draw_curve()
 
     def _onmove(self, event):
         if self._active_edge_point_index is not None:
             self._move_edge_point(event)
             return
 
-        moving_vertices = (
-            self._active_handle_idx >= 0 or "move_all" in self._state)
+        moving_vertices = self._active_handle_idx >= 0 or "move_all" in self._state
         super()._onmove(event)
         if self._open_path and self._selection_completed and moving_vertices:
             self._xys[-1] = self._xys[-2]
@@ -88,8 +128,10 @@ class EdgePointSelector(PolygonSelector):
     def _on_key_press(self, event):
         if event.key in (" ", "space"):
             if not self._selection_completed:
-                if (not ({"move_all", "move_vertex"} & self._state)
-                        and len(self._xys) > 1):
+                if (
+                    not ({"move_all", "move_vertex"} & self._state)
+                    and len(self._xys) > 1
+                ):
                     self._xys.pop()
                 if self._xys:
                     self._xys.append(self._xys[-1])
@@ -100,28 +142,35 @@ class EdgePointSelector(PolygonSelector):
             self._state.clear()
             self._active_handle_idx = -1
             self._active_edge_point_index = None
+            self._update_curve_data()
+            self._draw_curve()
             return
 
         super()._on_key_press(event)
 
     def _nearest_edge_point_index(self, event):
-        if (not self.edge_points or event.inaxes is not self.ax
-                or event.x is None or event.y is None):
+        if (
+            not self.edge_points
+            or event.inaxes is not self.ax
+            or event.x is None
+            or event.y is None
+        ):
             return None
 
-        display_markers = self.ax.transData.transform([
-            (marker.get_xdata()[0], marker.get_ydata()[0])
-            for marker, _, _ in self.edge_points
-        ])
-        distances_squared = np.sum(
-            (display_markers - (event.x, event.y))**2, axis=1)
+        display_markers = self.ax.transData.transform(
+            [
+                (marker.get_xdata()[0], marker.get_ydata()[0])
+                for marker, _, _ in self.edge_points
+            ]
+        )
+        distances_squared = np.sum((display_markers - (event.x, event.y)) ** 2, axis=1)
         index = int(np.argmin(distances_squared))
         if distances_squared[index] <= self.grab_range**2:
             return index
         return None
 
     def _move_edge_point(self, event):
-        if (event.inaxes is not self.ax or event.x is None or event.y is None):
+        if event.inaxes is not self.ax or event.x is None or event.y is None:
             return
 
         point_index = self._active_edge_point_index
@@ -131,9 +180,13 @@ class EdgePointSelector(PolygonSelector):
             return
 
         edge_index, fraction, point, _ = nearest
+        if not self._is_valid_red_point(point, exclude_index=point_index):
+            return
+
         marker.set_data([point[0]], [point[1]])
         self.edge_points[point_index] = marker, edge_index, fraction
         self.ax.figure.canvas.draw_idle()
+        self._update_curve_data()
 
     def _delete_vertex(self, vertex_index):
         vertex_count = len(self.verts)
@@ -190,7 +243,9 @@ class EdgePointSelector(PolygonSelector):
             if length_squared == 0:
                 continue
 
-            fraction = np.clip(np.dot(display_point - start, segment) / length_squared, 0, 1)
+            fraction = np.clip(
+                np.dot(display_point - start, segment) / length_squared, 0, 1
+            )
             point = start + fraction * segment
             distance_squared = np.dot(display_point - point, display_point - point)
             if distance_squared <= closest_distance_squared:
@@ -208,11 +263,13 @@ class EdgePointSelector(PolygonSelector):
         vertices = np.asarray(vertices)
         vertex_count_changed = len(vertices) != self._vertex_count
         updated_points = []
+        updated_positions = []
 
         for marker, edge_index, fraction in self.edge_points:
             if vertex_count_changed:
                 marker_position = self.ax.transData.transform(
-                    (marker.get_xdata()[0], marker.get_ydata()[0]))
+                    (marker.get_xdata()[0], marker.get_ydata()[0])
+                )
                 nearest = self._nearest_edge(marker_position, vertices)
                 if nearest is None:
                     marker.remove()
@@ -220,16 +277,92 @@ class EdgePointSelector(PolygonSelector):
                 edge_index, fraction, point, _ = nearest
             else:
                 start = vertices[edge_index]
-                end_index = edge_index + 1 if self._open_path else (edge_index + 1) % len(vertices)
+                end_index = (
+                    edge_index + 1
+                    if self._open_path
+                    else (edge_index + 1) % len(vertices)
+                )
                 end = vertices[end_index]
                 point = start + fraction * (end - start)
 
+            if not self._is_valid_red_point(point, existing_points=updated_positions):
+                marker.remove()
+                continue
+
             marker.set_data([point[0]], [point[1]])
             updated_points.append((marker, edge_index, fraction))
+            updated_positions.append(point)
 
         self.edge_points = updated_points
         self._vertex_count = len(vertices)
         self.ax.figure.canvas.draw_idle()
+        self._update_curve_data()
+
+    def _is_valid_red_point(self, point, exclude_index=None, existing_points=None):
+        display_point = self.ax.transData.transform(point)
+        vertices = np.asarray(self.verts)
+        if len(vertices):
+            display_vertices = self.ax.transData.transform(vertices)
+            for index, vertex in enumerate(display_vertices):
+                at_open_endpoint = self._open_path and index in (0, len(vertices) - 1)
+                if (
+                    not at_open_endpoint
+                    and np.sum((display_point - vertex) ** 2)
+                    <= self._point_tolerance_px**2
+                ):
+                    return False
+
+        if existing_points is None:
+            existing_points = [
+                (marker.get_xdata()[0], marker.get_ydata()[0])
+                for index, (marker, _, _) in enumerate(self.edge_points)
+                if index != exclude_index
+            ]
+        display_points = self.ax.transData.transform(existing_points)
+        if len(display_points) and np.any(
+            np.sum((display_points - display_point) ** 2, axis=1)
+            <= self._point_tolerance_px**2
+        ):
+            return False
+
+        return True
+
+    def _update_curve_data(self):
+        """Store vertices and edge ratios; the final edge wraps when closed."""
+        vertices = [tuple(map(float, point)) for point in self.verts]
+        closed = self._selection_completed and not self._open_path
+        edge_count = len(vertices) if closed else max(0, len(vertices) - 1)
+        edge_ratios = [[] for _ in range(edge_count)]
+
+        for _, edge_index, ratio in self.edge_points:
+            if 0 <= edge_index < edge_count:
+                edge_ratios[edge_index].append(float(ratio))
+
+        self.curve_data = {
+            "vertices": vertices,
+            "edge_ratios": [sorted(ratios) for ratios in edge_ratios],
+            "closed": closed,
+        }
+
+    def _draw_curve(self):
+        if self.curve is not None:
+            for line in self.curve:
+                line.remove()
+            self.curve = None
+        data = fur_plot(
+            self.curve_data["vertices"],
+            self.curve_data["edge_ratios"],
+            self.curve_data["closed"],
+        )
+        if data is None:
+            return
+        P, n, lambdas = data
+        u = param(P, n, lambdas=lambdas)
+        us = np.linspace(u[0], u[-1], int(u[-1] - u[0]) * 100 + 1)
+        pts = curve(P, n, u, lambdas, us)
+        self.curve = self.ax.plot(
+            pts[:, 0], pts[:, 1], "b-", scalex=False, scaley=False
+        )
 
     def _on_key_release(self, event):
         if event.key == self._state_modifier_keys.get("clear"):
@@ -239,9 +372,13 @@ class EdgePointSelector(PolygonSelector):
             self._vertex_count = 0
             self._open_path = False
         super()._on_key_release(event)
+        self._update_curve_data()
+        self._draw_curve()
 
 
 fig, ax = plt.subplots()
+ax.set_xlim(0, 10)
+ax.set_ylim(0, 10)
 
 selector = EdgePointSelector(ax)
 
@@ -253,5 +390,8 @@ print("Try holding the 'ctrl' key to move a single vertex.")
 print("Right-click near an edge to add a red point, or drag an existing point.")
 print("Right-clicking does not delete vertices.")
 print("Middle-click a red point to delete it, or a vertex if no point is nearby.")
+print(
+    "Red points cannot overlap vertices or each other, except at open-path endpoints."
+)
 
 plt.show()

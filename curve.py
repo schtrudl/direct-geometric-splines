@@ -12,7 +12,21 @@ def segment_curve(
     t: np.ndarray[tuple[int], np.float64],
 ) -> np.ndarray[tuple[int, int], np.float64]:
     n = P.shape[0] - 1
-    return sum(P[k] * ext_bernstein(n, k, lambda1, lambda2, t) for k in range(n + 1))
+    return sum(
+        P[k, :] * ext_bernstein(n, k, t, lambda1, lambda2)[:, None]
+        for k in range(n + 1)
+    )
+
+
+def which_segment(
+    u_list: list[float], us: np.ndarray[tuple[int], np.float64]
+) -> np.ndarray[tuple[int], np.int64]:
+    m = len(u_list) - 1
+    segments = np.full(us.shape[0], np.nan, dtype=np.int64)
+    for j in range(1, m + 1):
+        mask = (u_list[j - 1] <= us) & (us <= u_list[j])
+        segments[mask] = j
+    return segments
 
 
 def curve(
@@ -31,12 +45,12 @@ def curve(
     for j in range(1, m + 1):
         s = sum(n[: j - 1]) - (j - 1)
         e = s + n[j - 1]
-        p = P[s:e, :]
+        p = P[s : e + 1, :]
         lambda1 = lambdas[j - 1]
         lambda2 = lambdas[j]
         if n[j - 1] == 1:
             assert lambda1 < lambda2
-        mask = u[j - 1] <= us <= u[j]
+        mask = (u[j - 1] <= us) & (us <= u[j])
         t = (us[mask] - u[j - 1]) / (u[j] - u[j - 1])
         result[mask, :] = segment_curve(p, lambda1, lambda2, t)
     return result
@@ -53,7 +67,7 @@ def fur_plot(
         assert len(edge_ratios) == len(control_points)
     else:
         assert len(edge_ratios) == len(control_points) - 1
-    P = np.array(control_points, dtype=np.float64).T
+    P = np.array(control_points, dtype=np.float64)
     last_lambda = None
     n: list[int] = []
     lambdas: list[float] = []
@@ -66,7 +80,7 @@ def fur_plot(
             last_lambda = (vi, li)
             lambdas.append(lambda_)
     if closed:
-        P = np.hstack([P, P[:, :2]])
+        P = np.vstack([P, P[:2, :]])
         for vi, ratios in enumerate(edge_ratios):
             for li, lambda_ in enumerate(ratios):
                 n.append(N - (last_lambda[0] - vi) + 1)
@@ -98,7 +112,7 @@ if __name__ == "__main__":
             edge_ratios = [[0.0, 0.5, 1.0]]
             closed = False
             P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
-            self.assertEqual(P.tolist(), [[0.0, 1.0], [0.0, 0.0]])
+            self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0]])
             self.assertEqual(n, [1, 1])
             self.assertEqual(lambdas, edge_ratios[0])
 
@@ -107,19 +121,19 @@ if __name__ == "__main__":
             edge_ratios = [[0.0], [1.0]]
             closed = False
             P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
-            self.assertEqual(P.tolist(), [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+            self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
             self.assertEqual(n, [2])
             self.assertEqual(lambdas, [0.0, 1.0])
 
             edge_ratios = [[0.5], [0.5]]
             P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
-            self.assertEqual(P.tolist(), [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+            self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
             self.assertEqual(n, [2])
             self.assertEqual(lambdas, [0.5, 0.5])
 
             edge_ratios = [[0.0, 0.5], [0.5, 1.0]]
             P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
-            self.assertEqual(P.tolist(), [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+            self.assertEqual(P.tolist(), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
             self.assertEqual(n, [1, 2, 1])
             self.assertEqual(lambdas, [0.0, 0.5, 0.5, 1.0])
 
@@ -129,7 +143,8 @@ if __name__ == "__main__":
             closed = True
             P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
             self.assertEqual(
-                P.tolist(), [[0.0, 1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0, 0.0]]
+                P.tolist(),
+                [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
             )
             self.assertEqual(n, [4])
             self.assertEqual(lambdas, [0.5, 0.5])
@@ -137,7 +152,8 @@ if __name__ == "__main__":
             edge_ratios = [[0.5], [0.5], []]
             P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
             self.assertEqual(
-                P.tolist(), [[0.0, 1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0, 0.0]]
+                P.tolist(),
+                [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
             )
             self.assertEqual(n, [2, 3])
             self.assertEqual(lambdas, [0.5, 0.5, 0.5])
@@ -145,9 +161,19 @@ if __name__ == "__main__":
             edge_ratios = [[0.5], [0.5], [0.5]]
             P, n, lambdas = fur_plot(control_points, edge_ratios, closed)
             self.assertEqual(
-                P.tolist(), [[0.0, 1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0, 0.0]]
+                P.tolist(),
+                [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
             )
             self.assertEqual(n, [2, 2, 2])
             self.assertEqual(lambdas, [0.5, 0.5, 0.5, 0.5])
+
+    class TestCurve(unittest.TestCase):
+        def test_linear_segment_endpoints(self):
+            P = np.array([[0.0, 0.0], [1.0, 0.0]])
+            lambdas = [0.25, 0.75]
+            u = [0.0, 0.5]
+            us = np.array(u)
+            result = curve(P, [1], u, lambdas, us)
+            np.testing.assert_allclose(result, [[0.25, 0.0], [0.75, 0.0]])
 
     unittest.main()
