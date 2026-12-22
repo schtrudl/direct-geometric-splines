@@ -3,8 +3,8 @@
 # Interactive
 # Authored by GPT-6 Luna except for the draw_curve part
 
-import numpy as np
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.widgets import PolygonSelector
 
 from curve import design2math, plot_curve
@@ -322,13 +322,13 @@ class EdgePointSelector(PolygonSelector):
                 if index != exclude_index
             ]
         display_points = self.ax.transData.transform(existing_points)
-        if len(display_points) and np.any(
-            np.sum((display_points - display_point) ** 2, axis=1)
-            <= self._point_tolerance_px**2
-        ):
-            return False
-
-        return True
+        return not (
+            len(display_points)
+            and np.any(
+                np.sum((display_points - display_point) ** 2, axis=1)
+                <= self._point_tolerance_px**2
+            )
+        )
 
     def _update_curve_data(self):
         """Store vertices and edge ratios; the final edge wraps when closed."""
