@@ -32,6 +32,7 @@ class EdgePointSelector(PolygonSelector):
         super().__init__(ax, self._update_edge_points)
         self.curve_data = {"vertices": [], "edge_ratios": [], "closed": False}
         self._update_curve_data()
+        self.ax.figure.canvas.mpl_connect("resize_event", self._on_resize)
 
     def _press(self, event):
         if event.button == 3 and self._selection_completed:
@@ -419,9 +420,7 @@ class EdgePointSelector(PolygonSelector):
 
         for edge_index, ratios in enumerate(edge_ratios):
             start = np.asarray(vertices[edge_index])
-            end_index = (
-                (edge_index + 1) % len(vertices) if closed else edge_index + 1
-            )
+            end_index = (edge_index + 1) % len(vertices) if closed else edge_index + 1
             end = np.asarray(vertices[end_index])
             for ratio in ratios:
                 point = start + ratio * (end - start)
@@ -449,10 +448,27 @@ class EdgePointSelector(PolygonSelector):
         minimum = points.min(axis=0)
         maximum = points.max(axis=0)
         center = (minimum + maximum) / 2
-        half_range = max((maximum - minimum).max() / 2, 0.5)
-        half_range *= 1.05
-        self.ax.set_xlim(center[0] - half_range, center[0] + half_range)
-        self.ax.set_ylim(center[1] - half_range, center[1] + half_range)
+        viewport = self.ax.get_position(original=True)
+        figure_width, figure_height = self.ax.figure.get_size_inches()
+        viewport_aspect = (
+            viewport.width * figure_width / (viewport.height * figure_height)
+        )
+        half_width = max(
+            (maximum[0] - minimum[0]) / 2,
+            (maximum[1] - minimum[1]) * viewport_aspect / 2,
+            0.5,
+            viewport_aspect / 2,
+        )
+        half_height = half_width / viewport_aspect
+        half_width *= 1.05
+        half_height *= 1.05
+        self.ax.set_xlim(center[0] - half_width, center[0] + half_width)
+        self.ax.set_ylim(center[1] - half_height, center[1] + half_height)
+
+    def _on_resize(self, _event):
+        if self.curve_data["vertices"]:
+            self._fit_vertices(self.curve_data["vertices"])
+            self.ax.figure.canvas.draw_idle()
 
     def _update_vertex_labels(self, vertices):
         while len(self.vertex_labels) > len(vertices):
@@ -507,14 +523,24 @@ class EdgePointSelector(PolygonSelector):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Edit geometric spline control points.")
+    parser = argparse.ArgumentParser(
+        description="Edit geometric spline control points."
+    )
     parser.add_argument(
         "vertex_file",
         nargs="?",
         type=Path,
         help="vertex file to load when the editor starts",
     )
+    parser.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="save the loaded vertex file as a PDF and exit",
+    )
     args = parser.parse_args()
+
+    if args.snapshot and args.vertex_file is None:
+        parser.error("--snapshot requires a vertex_file")
 
     initial_data = None
     if args.vertex_file is not None:
@@ -524,16 +550,37 @@ def main():
             parser.error(f"Could not load {args.vertex_file}: {error}")
 
     fig, ax = plt.subplots()
-    fig.subplots_adjust(top=0.9)
+    toolbar = getattr(fig.canvas.manager, "toolbar", None)
+    has_toolbar = toolbar is not None and hasattr(toolbar, "append")
+    if args.snapshot:
+        fig.subplots_adjust(left=0.05, right=0.95, bottom=0.06, top=0.95)
+    elif not has_toolbar:
+        fig.subplots_adjust(top=0.9)
     ax.set_xlim(0, 10)
     ax.set_ylim(0, 10)
-    ax.set_aspect("equal", adjustable="box")
+    ax.set_aspect("equal", adjustable="datalim")
     selector = EdgePointSelector(ax)
     if initial_data is not None:
         selector.set_vertices(*initial_data)
 
-    toolbar = getattr(fig.canvas.manager, "toolbar", None)
-    if toolbar is not None and hasattr(toolbar, "append"):
+    if args.snapshot:
+        snapshot_path = args.vertex_file.with_suffix(".pdf")
+        try:
+            fig.savefig(
+                snapshot_path,
+                format="pdf",
+                metadata={
+                    "Title": "Geometric spline snapshot",
+                    "Creator": "mach.py",
+                    "CreationDate": None,
+                    "ModDate": None,
+                },
+            )
+        except (OSError, ValueError) as error:
+            parser.error(f"Could not save snapshot {snapshot_path}: {error}")
+        return
+
+    if has_toolbar:
         from gi.repository import Gtk
 
         load_button = Gtk.Button(label="Load")
@@ -545,7 +592,6 @@ def main():
     else:
         from matplotlib.widgets import Button
 
-        fig.subplots_adjust(top=0.9)
         load_button_ax = fig.add_axes([0.78, 0.92, 0.09, 0.05])
         save_button_ax = fig.add_axes([0.88, 0.92, 0.09, 0.05])
         load_button = Button(load_button_ax, "Load")
