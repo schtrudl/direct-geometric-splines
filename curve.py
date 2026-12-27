@@ -108,7 +108,7 @@ def design2math(
     else:
         assert len(edge_ratios) == len(control_points) - 1
     P = np.array(control_points, dtype=np.float64)
-    last_lambda = None
+    last_lambda: tuple[int, int] | None = None
     n: list[int] = []
     lambdas: list[float] = []
     for vi, ratios in enumerate(edge_ratios):
@@ -119,13 +119,15 @@ def design2math(
                 n.append(vi - last_lambda[0] + 1)
             last_lambda = (vi, li)
             lambdas.append(lambda_)
+    first_edge = next(i for i, ratios in enumerate(edge_ratios) if ratios)
+    last_edge = last_lambda[0]
     if closed:
+        P = np.roll(P, -first_edge, axis=0)
         P = np.vstack([P, P[:2, :]])
-        for vi, ratios in enumerate(edge_ratios):
-            for li, lambda_ in enumerate(ratios):
-                n.append(N - (last_lambda[0] - vi) + 1)
-                lambdas.append(lambda_)
-                return (P, n, lambdas)
+        n.append(N - (last_edge - first_edge) + 1)
+        lambdas.append(edge_ratios[first_edge][0])
+    else:
+        P = P[first_edge : last_edge + 2, :]
 
     return (P, n, lambdas)
 
@@ -182,6 +184,19 @@ if __name__ == "__main__":
             self.assertEqual(n, [1, 2, 1])
             self.assertEqual(lambdas, [0.0, 0.5, 0.5, 1.0])
 
+        def test_open_path_trims_unused_control_points(self):
+            control_points = [
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [2.0, 0.0],
+                [3.0, 0.0],
+                [4.0, 0.0],
+            ]
+            P, n, lambdas = design2math(control_points, [[], [0.25], [0.75], []], False)
+            self.assertEqual(P.tolist(), control_points[1:4])
+            self.assertEqual(n, [2])
+            self.assertEqual(lambdas, [0.25, 0.75])
+
         def test_closed_triangle(self):
             control_points = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
             edge_ratios = [[0.5], [], []]
@@ -211,6 +226,28 @@ if __name__ == "__main__":
             )
             self.assertEqual(n, [2, 2, 2])
             self.assertEqual(lambdas, [0.5, 0.5, 0.5, 0.5])
+
+        def test_closed_path_rotates_to_first_control_ratio(self):
+            control_points = [
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 1.0],
+            ]
+            P, n, lambdas = design2math(control_points, [[], [0.25], [0.75], []], True)
+            self.assertEqual(
+                P.tolist(),
+                [
+                    [1.0, 0.0],
+                    [1.0, 1.0],
+                    [0.0, 1.0],
+                    [0.0, 0.0],
+                    [1.0, 0.0],
+                    [1.0, 1.0],
+                ],
+            )
+            self.assertEqual(n, [2, 4])
+            self.assertEqual(lambdas, [0.25, 0.75, 0.25])
 
     class TestCurve(unittest.TestCase):
         def test_linear_segment_endpoints(self):
