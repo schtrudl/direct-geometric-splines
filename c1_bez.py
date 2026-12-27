@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 
+# Authored by GPT-6 Luna based on MATLAB files
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.widgets import Button, Slider
 
 from bernstein import bernstein
-
-# Authored by GPT-6 Luna
 
 
 def uniform_parameter_intervals(segment_count: int) -> np.ndarray:
