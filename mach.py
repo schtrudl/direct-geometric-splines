@@ -20,8 +20,10 @@ from param import param
 class EdgePointSelector(PolygonSelector):
     _point_tolerance_px = 1.0
 
-    def __init__(self, ax):
+    def __init__(self, ax, label_red_points=False):
         self.edge_points = []
+        self.edge_point_labels = []
+        self.label_red_points = label_red_points
         self.vertex_labels = []
         self._vertex_count = 0
         self.curve = None
@@ -341,6 +343,7 @@ class EdgePointSelector(PolygonSelector):
         """Store vertices and edge ratios; the final edge wraps when closed."""
         vertices = [tuple(map(float, point)) for point in self.verts]
         self._update_vertex_labels(vertices)
+        self._update_edge_point_labels()
         closed = self._selection_completed and not self._open_path
         edge_count = len(vertices) if closed else max(0, len(vertices) - 1)
         edge_ratios = [[] for _ in range(edge_count)]
@@ -354,6 +357,40 @@ class EdgePointSelector(PolygonSelector):
             "edge_ratios": [sorted(ratios) for ratios in edge_ratios],
             "closed": closed,
         }
+
+    def _update_edge_point_labels(self):
+        if not self.label_red_points:
+            for label in self.edge_point_labels:
+                label.remove()
+            self.edge_point_labels.clear()
+            return
+
+        while len(self.edge_point_labels) > len(self.edge_points):
+            self.edge_point_labels.pop().remove()
+
+        for marker, _, _ in self.edge_points[len(self.edge_point_labels) :]:
+            point = marker.get_xdata()[0], marker.get_ydata()[0]
+            if len(self.edge_point_labels) < len(self.edge_points):
+                self.edge_point_labels.append(
+                    self.ax.annotate(
+                        "",
+                        point,
+                        xytext=(4, -8),
+                        textcoords="offset points",
+                        fontsize=16,
+                        color="red",
+                        zorder=11,
+                    )
+                )
+
+        ordered_points = sorted(
+            enumerate(self.edge_points),
+            key=lambda item: (item[1][1], item[1][2]),
+        )
+        for label_index, (point_index, (marker, _, _)) in enumerate(ordered_points):
+            label = self.edge_point_labels[point_index]
+            label.xy = marker.get_xdata()[0], marker.get_ydata()[0]
+            label.set_text(f"$T_{{{label_index}}}$")
 
     def _choose_vertex_file(self, save: bool) -> str:
         root = tk.Tk()
@@ -478,11 +515,11 @@ class EdgePointSelector(PolygonSelector):
             if index == len(self.vertex_labels):
                 self.vertex_labels.append(
                     self.ax.annotate(
-                        f"P{index}",
+                        f"$P_{{{index}}}$",
                         point,
                         xytext=(4, 4),
                         textcoords="offset points",
-                        fontsize=9,
+                        fontsize=16,
                         color="black",
                         zorder=11,
                     )
@@ -490,7 +527,7 @@ class EdgePointSelector(PolygonSelector):
             else:
                 label = self.vertex_labels[index]
                 label.xy = point
-                label.set_text(f"P{index}")
+                label.set_text(f"$P_{{{index}}}$")
 
     def _draw_curve(self):
         if self.curve is not None:
@@ -537,6 +574,11 @@ def main():
         action="store_true",
         help="save the loaded vertex file as a PDF and exit",
     )
+    parser.add_argument(
+        "--label-red-points",
+        action="store_true",
+        help="label red points as T_i",
+    )
     args = parser.parse_args()
 
     if args.snapshot and args.vertex_file is None:
@@ -559,7 +601,7 @@ def main():
     ax.set_xlim(0, 10)
     ax.set_ylim(0, 10)
     ax.set_aspect("equal", adjustable="datalim")
-    selector = EdgePointSelector(ax)
+    selector = EdgePointSelector(ax, label_red_points=args.label_red_points)
     if initial_data is not None:
         selector.set_vertices(*initial_data)
 
